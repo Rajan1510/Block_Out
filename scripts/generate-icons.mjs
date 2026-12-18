@@ -235,6 +235,8 @@ writePNG('public/pwa-192x192.png', 192);
 writePNG('public/pwa-512x512.png', 512);
 writePNG('public/pwa-maskable-512x512.png', 512, { maskable: true, roundCorners: false });
 writePNG('public/apple-touch-icon.png', 180, { roundCorners: false });
+writePNG('public/favicon-32x32.png', 32);
+writePNG('public/favicon-16x16.png', 16);
 
 const fav64 = encodePNG(64, 64, renderIconRGBA(64));
 fs.writeFileSync('public/favicon.ico', encodeICO(fav64, 64));

@@ -19,7 +19,7 @@ jobs:
           node-version: 24
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -28,7 +28,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --legacy-peer-deps
 
       - name: Verify all 50 levels with BFS solver
         run: npm run verify:levels
@@ -38,7 +38,7 @@ jobs:
 
       - name: Install Capacitor Android & sync
         run: |
-          npm install @capacitor/android@^9.2.0 --no-save
+          npm install @capacitor/android@^9.2.0 --no-save --legacy-peer-deps
           rm -rf android
           npx cap add android
           npx cap sync android
