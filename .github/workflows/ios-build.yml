@@ -1,0 +1,68 @@
+name: Build iOS App
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-ios-app:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Verify all 50 levels with BFS solver
+        run: npm run verify:levels
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Install Capacitor iOS (SPM) & sync
+        run: |
+          npm install @capacitor/ios@^9.2.0 --no-save --legacy-peer-deps
+          rm -rf ios
+          npx cap add ios --packagemanager SPM
+          npx cap sync ios
+          node scripts/sync-native-icons.mjs
+
+      - name: Build iOS App (Unsigned Release)
+        working-directory: ios/App
+        run: |
+          if [ -d "App.xcworkspace" ]; then
+            TARGET_FLAG="-workspace App.xcworkspace"
+          else
+            TARGET_FLAG="-project App.xcodeproj"
+          fi
+          xcodebuild clean build \
+            $TARGET_FLAG \
+            -scheme App \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package Unsigned IPA
+        working-directory: ios/App
+        run: |
+          mkdir -p ipa_out/Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app ipa_out/Payload/
+          cd ipa_out
+          zip -r ../../block-out-ios-unsigned.ipa Payload
+
+      - name: Upload iOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: block-out-ios-unsigned-ipa
+          path: ios/block-out-ios-unsigned.ipa
