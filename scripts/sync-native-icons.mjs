@@ -29,6 +29,14 @@ if (fs.existsSync(androidRes)) {
       console.log('Locked Android activity orientation to portrait.');
     }
   }
+
+  const varsPath = path.resolve('android/variables.gradle');
+  if (fs.existsSync(varsPath)) {
+    let vars = fs.readFileSync(varsPath, 'utf-8');
+    vars = vars.replace(/minSdkVersion\s*=\s*\d+/, 'minSdkVersion = 26');
+    fs.writeFileSync(varsPath, vars);
+    console.log('Verified Android minSdkVersion = 26 (supports Android 8.0 / 9+ devices).');
+  }
 }
 
 // 2. iOS AppIcon.appiconset & portrait lock

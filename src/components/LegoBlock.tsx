@@ -1,7 +1,7 @@
 import React from 'react';
 import { Bomb, Gem, Snowflake } from 'lucide-react';
 import { getShapeBounds, SHAPE_OFFSETS } from '../engine/gameLogic';
-import type { BlockState } from '../types/game';
+import type { BlockState, GateSide } from '../types/game';
 import { BRICK_PALETTE } from '../utils/colors';
 
 interface LegoBlockProps {
@@ -11,6 +11,7 @@ interface LegoBlockProps {
   offsetPxY: number;
   isDragging: boolean;
   isTargeted?: boolean;
+  exitSide?: GateSide;
   onPointerDown: (e: React.PointerEvent<HTMLDivElement>, block: BlockState) => void;
 }
 
@@ -21,6 +22,7 @@ export const LegoBlock: React.FC<LegoBlockProps> = ({
   offsetPxY,
   isDragging,
   isTargeted,
+  exitSide,
   onPointerDown,
 }) => {
   const palette = BRICK_PALETTE[block.color];
@@ -28,12 +30,19 @@ export const LegoBlock: React.FC<LegoBlockProps> = ({
   const bounds = getShapeBounds(block.shape);
   const cellSet = new Set(cells.map(([dx, dy]) => `${dx},${dy}`));
 
-  const lipHeight = Math.max(5, Math.round(cellSize * 0.14));
+  const lipHeight = Math.max(4, Math.round(cellSize * 0.14));
   const pad = Math.max(1.5, cellSize * 0.035);
-  const radius = Math.max(6, cellSize * 0.16);
+  const radius = Math.max(5, cellSize * 0.16);
 
-  const leftPx = block.x * cellSize + offsetPxX;
-  const topPx = block.y * cellSize + offsetPxY;
+  let exitShiftX = 0;
+  let exitShiftY = 0;
+  if (exitSide === 'left') exitShiftX = -cellSize * 1.45;
+  if (exitSide === 'right') exitShiftX = cellSize * 1.45;
+  if (exitSide === 'top') exitShiftY = -cellSize * 1.45;
+  if (exitSide === 'bottom') exitShiftY = cellSize * 1.45;
+
+  const leftPx = block.x * cellSize + offsetPxX + exitShiftX;
+  const topPx = block.y * cellSize + offsetPxY + exitShiftY;
 
   // Compute centroid of cells for badges (ice / bomb / gem)
   let sumX = 0;
@@ -58,13 +67,17 @@ export const LegoBlock: React.FC<LegoBlockProps> = ({
         width: bounds.w * cellSize,
         height: bounds.h * cellSize,
         transform: `translate3d(${leftPx}px, ${topPx - (isDragging ? 5 : 0)}px, 0) scale(${
-          isDragging ? 1.04 : 1
+          exitSide ? 0.88 : isDragging ? 1.04 : 1
         })`,
-        transition: isDragging
+        opacity: exitSide ? 0 : 1,
+        transition: exitSide
+          ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 190ms ease-out'
+          : isDragging
           ? 'transform 45ms linear'
           : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
-        zIndex: isDragging ? 35 : 15,
+        zIndex: exitSide ? 5 : isDragging ? 35 : 15,
         touchAction: 'none',
+        pointerEvents: exitSide ? 'none' : 'auto',
       }}
       className={`absolute left-0 top-0 select-none ${
         isFrozen ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'

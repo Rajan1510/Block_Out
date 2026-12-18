@@ -53,27 +53,27 @@ export const LevelMapScreen: React.FC<LevelMapScreenProps> = ({
   };
 
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col bg-gradient-to-b from-indigo-950 via-[#241c6b] to-indigo-950 text-white">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-y-auto overflow-x-hidden bg-gradient-to-b from-indigo-950 via-[#241c6b] to-indigo-950 text-white">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-indigo-800/70 bg-indigo-950/90 px-4 py-3 backdrop-blur-md">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-indigo-800/70 bg-indigo-950/90 px-3 py-2.5 backdrop-blur-md sm:px-4 sm:py-3">
         <button
           onClick={onBackHome}
-          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-indigo-700 bg-indigo-900/90 text-white transition active:scale-95"
+          className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border border-indigo-700 bg-indigo-900/90 text-white transition active:scale-95 sm:min-h-[44px] sm:min-w-[44px]"
           aria-label="Back to Home"
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
 
-        <h1 className="font-display text-xl font-bold tracking-tight text-white">
+        <h1 className="font-display text-lg font-bold tracking-tight text-white sm:text-xl">
           Level Map
         </h1>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 rounded-xl bg-indigo-900/90 px-2.5 py-1.5 text-xs font-extrabold tabular-nums">
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1 rounded-xl bg-indigo-900/90 px-2 py-1.5 text-xs font-extrabold tabular-nums sm:px-2.5">
             <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
             <span>{totalStars}</span>
           </div>
-          <div className="flex items-center gap-1 rounded-xl bg-indigo-900/90 px-2.5 py-1.5 text-xs font-extrabold tabular-nums">
+          <div className="flex items-center gap-1 rounded-xl bg-indigo-900/90 px-2 py-1.5 text-xs font-extrabold tabular-nums sm:px-2.5">
             <Coins className="h-3.5 w-3.5 text-amber-400" />
             <span>{save.coins}</span>
           </div>
@@ -81,7 +81,7 @@ export const LevelMapScreen: React.FC<LevelMapScreenProps> = ({
       </header>
 
       {/* Scrollable Winding Path */}
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3 px-4 pb-12 pt-4">
+      <div className="mx-auto flex w-full flex-1 flex-col gap-3 px-3 pb-10 pt-3 sm:px-4 sm:pb-12 sm:pt-4">
         {levels.map((lvl, index) => {
           const prevTier = index > 0 ? levels[index - 1].tier : null;
           const showTierBanner = lvl.tier !== prevTier;
@@ -94,8 +94,8 @@ export const LevelMapScreen: React.FC<LevelMapScreenProps> = ({
           };
           const isCurrent = lvl.id === save.currentLevel && prog.unlocked;
 
-          // Winding horizontal offset pattern
-          const offsets = [0, 36, 54, 36, 0, -36, -54, -36];
+          // Compact winding offsets so nodes never clip on 320px-360px screens
+          const offsets = [0, 20, 32, 20, 0, -20, -32, -20];
           const shiftX = offsets[index % offsets.length];
 
           const hasIce = lvl.blocks.some((b) => (b.iceCount ?? 0) > 0);
@@ -114,14 +114,13 @@ export const LevelMapScreen: React.FC<LevelMapScreenProps> = ({
             <React.Fragment key={lvl.id}>
               {showTierBanner && (
                 <div
-                  className={`mt-3 rounded-2xl bg-gradient-to-r ${tierInfo.color} px-4 py-2.5 text-center font-display text-sm font-bold text-white shadow-md`}
+                  className={`mt-2 rounded-2xl bg-gradient-to-r ${tierInfo.color} px-3.5 py-2 text-center font-display text-xs font-bold text-white shadow-md sm:mt-3 sm:px-4 sm:py-2.5 sm:text-sm`}
                 >
                   {tierInfo.label}
                 </div>
               )}
 
-              <div className="relative flex flex-col items-center py-1">
-                {/* Connecting dotted stem */}
+              <div className="relative flex flex-col items-center py-0.5 sm:py-1">
                 {index > 0 && !showTierBanner && (
                   <div className="mb-1 h-4 w-1 rounded-full bg-indigo-500/40" />
                 )}
@@ -131,7 +130,7 @@ export const LevelMapScreen: React.FC<LevelMapScreenProps> = ({
                   disabled={!prog.unlocked}
                   onClick={() => onSelectLevel(lvl.id)}
                   style={{ transform: `translateX(${shiftX}px)` }}
-                  className={`relative flex w-56 items-center justify-between gap-2 rounded-2xl border-2 px-3.5 py-2.5 text-left transition active:scale-95 ${
+                  className={`relative flex w-52 items-center justify-between gap-2 rounded-2xl border-2 px-3 py-2 text-left transition active:scale-95 sm:w-60 sm:px-3.5 sm:py-2.5 ${
                     !prog.unlocked
                       ? 'cursor-not-allowed border-indigo-900 bg-indigo-950/75 opacity-60'
                       : isCurrent

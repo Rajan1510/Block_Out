@@ -60,6 +60,13 @@ interface GameplayScreenProps {
   onToggle3D: () => void;
 }
 
+interface ExitingBlockVisual {
+  key: string;
+  block: BlockState;
+  side: GateSide;
+  active: boolean;
+}
+
 const BOOSTER_COST: Record<BoosterType, number> = {
   freeze: 300,
   rocket: 500,
@@ -92,6 +99,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   const voidSet = useMemo(() => makeVoidSet(level.voidCells), [level.voidCells]);
 
   const [blocks, setBlocks] = useState<BlockState[]>(() => initBlockStates(level));
+  const [exitingBlocks, setExitingBlocks] = useState<ExitingBlockVisual[]>([]);
   const [moves, setMoves] = useState(0);
   const [clearedCount, setClearedCount] = useState(0);
   const [gemCoinsEarned, setGemCoinsEarned] = useState(0);
@@ -109,23 +117,35 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   >(null);
   const [shaking, setShaking] = useState(false);
 
-  // Responsive board sizing
+  // Measure actual board container via ResizeObserver for 100% fit on every screen ratio
   const boardOuterRef = useRef<HTMLDivElement | null>(null);
   const gridAreaRef = useRef<HTMLDivElement | null>(null);
-  const [boardPx, setBoardPx] = useState(308);
+  const [boardPx, setBoardPx] = useState(280);
+  const [framePad, setFramePad] = useState(20);
 
   useEffect(() => {
-    const updateSize = () => {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const maxW = Math.min(vw - 48, 360);
-      const maxH = Math.max(220, vh - 335);
-      const size = Math.max(220, Math.min(maxW, maxH));
-      setBoardPx(Math.floor(size));
+    const el = boardOuterRef.current;
+    if (!el) return;
+
+    const computeSize = () => {
+      const rect = el.getBoundingClientRect();
+      const pad = rect.width < 340 ? 16 : 22;
+      setFramePad(pad);
+      // Reserve space for purple frame padding + gate lip + 3D tilt margin
+      const availW = Math.max(180, rect.width - pad * 2 - 20);
+      const availH = Math.max(180, rect.height - pad * 2 - 28);
+      const size = Math.floor(Math.min(availW, availH, 410));
+      setBoardPx(size);
     };
-    updateSize();
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
+
+    computeSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(computeSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', computeSize);
+    return () => window.removeEventListener('resize', computeSize);
   }, []);
 
   const gridDim = Math.max(level.cols, level.rows);
@@ -136,6 +156,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   // Reset state whenever level changes
   const resetLevel = useCallback(() => {
     setBlocks(initBlockStates(level));
+    setExitingBlocks([]);
     setMoves(0);
     setClearedCount(0);
     setGemCoinsEarned(0);
@@ -180,7 +201,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
   }, []);
 
   const emitBlockBurst = useCallback(
-    (blockList: BlockState[], kind: 'cube' | 'ice' = 'cube') => {
+    (blockList: BlockState[], kind: 'cube' | 'ice' | 'spark' = 'cube') => {
       const gridEl = gridAreaRef.current;
       if (!gridEl || !particleRef.current) return;
       const rect = gridEl.getBoundingClientRect();
@@ -200,7 +221,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           x: px,
           y: py,
           color: kind === 'ice' ? '#BAE6FD' : BRICK_PALETTE[b.color].particle,
-          count: kind === 'ice' ? 16 : 24,
+          count: kind === 'ice' ? 14 : kind === 'spark' ? 12 : 24,
           kind,
         });
       }
@@ -208,7 +229,25 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     [level.cols, level.rows, particleRef]
   );
 
-  // Handle Win transition cleanly
+  // Trigger smooth gate slide-out visual (no blast/explosion on normal gate clear)
+  const triggerGateSlideOut = useCallback(
+    (block: BlockState, side: GateSide) => {
+      const key = `${block.id}-${Date.now()}-${Math.random()}`;
+      setExitingBlocks((prev) => [...prev, { key, block, side, active: false }]);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setExitingBlocks((prev) =>
+            prev.map((item) => (item.key === key ? { ...item, active: true } : item))
+          );
+        });
+      });
+      window.setTimeout(() => {
+        setExitingBlocks((prev) => prev.filter((item) => item.key !== key));
+      }, 240);
+    },
+    []
+  );
+
   const finalizeWin = useCallback(
     (finalMoves: number, finalGemCoins: number) => {
       const stars = computeStars(finalMoves, level.par);
@@ -221,7 +260,6 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     [level.par, onWinLevel, particleRef]
   );
 
-  // Dragging state
   const dragRef = useRef<{
     blockId: string;
     startClientX: number;
@@ -230,8 +268,6 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     origY: number;
     curX: number;
     curY: number;
-    lastSubX: number;
-    lastSubY: number;
     snapshot: GameSnapshot;
   } | null>(null);
 
@@ -247,13 +283,22 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       currentBlocks: BlockState[],
       snapshotBeforeMove: GameSnapshot,
       nextMoves: number,
-      decrementBombs: boolean
+      decrementBombs: boolean,
+      exitGateSide?: GateSide
     ) => {
       const { blocks: afterClear, iceThawedCount, bombExploded } =
         applyClearEffects(currentBlocks, targetBlock.id, decrementBombs);
 
-      emitBlockBurst([targetBlock], 'cube');
-      triggerShake();
+      if (exitGateSide) {
+        // Normal gate clear: smoothly slide block out through matching gate (no blast)
+        triggerGateSlideOut(targetBlock, exitGateSide);
+        emitBlockBurst([targetBlock], 'spark');
+      } else {
+        // Rocket / Booster clear: blast particles + screen shake
+        emitBlockBurst([targetBlock], 'cube');
+        triggerShake();
+      }
+
       soundEngine.playPop();
       void hapticClear();
 
@@ -263,8 +308,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         if (thawed.length > 0) emitBlockBurst([thawed[0]], 'ice');
       }
 
-      const prevCleared = clearedCount;
-      const nextCleared = prevCleared + 1;
+      const nextCleared = clearedCount + 1;
       const newlyOpenedGate = level.gates.some(
         (g) => g.unlockAfter !== undefined && g.unlockAfter === nextCleared
       );
@@ -291,7 +335,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       }
 
       if (afterClear.length === 0) {
-        finalizeWin(nextMoves, nextGemTotal);
+        window.setTimeout(
+          () => finalizeWin(nextMoves, nextGemTotal),
+          exitGateSide ? 180 : 40
+        );
       }
     },
     [
@@ -300,6 +347,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       finalizeWin,
       gemCoinsEarned,
       level.gates,
+      triggerGateSlideOut,
       triggerShake,
     ]
   );
@@ -349,8 +397,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         gemCoinsEarned,
       };
       const matching = blocks.filter((b) => b.color === block.color);
-      emitBlockBurst(matching, 'cube');
-      triggerShake();
+      emitBlockBurst(matching, 'spark');
       void hapticClear();
 
       const remaining = blocks
@@ -396,8 +443,6 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       origY: block.y,
       curX: block.x,
       curY: block.y,
-      lastSubX: 0,
-      lastSubY: 0,
       snapshot: {
         blocks: blocks.map((b) => ({ ...b })),
         moves,
@@ -415,7 +460,6 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     const currentBlock = blocks.find((b) => b.id === drag.blockId);
     if (!currentBlock) return;
 
-    // Account for 3D tilt visual foreshortening slightly on vertical drag
     const yScale = tilt3D ? 0.92 : 1;
     const rawDeltaCellsX = (e.clientX - drag.startClientX) / cellSize;
     const rawDeltaCellsY = (e.clientY - drag.startClientY) / (cellSize * yScale);
@@ -427,7 +471,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     let gy = drag.curY;
     let stepped = false;
 
-    // Step greedily cell-by-cell toward pointer target (supports corner turns!)
+    // Step cell-by-cell along valid free cells (blocks cannot pass walls or other blocks)
     for (let iter = 0; iter < 12; iter++) {
       const diffX = targetFloatX - gx;
       const diffY = targetFloatY - gy;
@@ -477,7 +521,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       );
     }
 
-    // Check gate exit if user pushes past edge toward an eligible open matching gate
+    // Block must actually touch the edge at the exact matching gate AND be pushed out through it
     const updatedBlock: BlockState = { ...currentBlock, x: gx, y: gy };
     const remX = targetFloatX - gx;
     const remY = targetFloatY - gy;
@@ -490,14 +534,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     ];
 
     for (const check of exitChecks) {
-      if (check.push >= 0.32) {
+      if (check.push >= 0.35) {
         const gate = getMatchingExitGate(
           updatedBlock,
           check.side,
           level,
           voidSet,
           blocks,
-          clearedCount
+          clearedCount,
+          true
         );
         if (gate) {
           handleClearBlock(
@@ -505,14 +550,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             blocks,
             drag.snapshot,
             moves + 1,
-            true
+            true,
+            check.side
           );
           return;
         }
       }
     }
 
-    // Compute smooth clamped sub-cell pixel offset for tactile 60fps feedback
+    // Smooth clamped sub-cell pixel offset against walls/other blocks or toward open matching gate
     const canRight = canPlaceBlockAt(
       updatedBlock,
       gx + 1,
@@ -550,16 +596,27 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       blocks
     );
 
+    const openLeft = Boolean(
+      getMatchingExitGate(updatedBlock, 'left', level, voidSet, blocks, clearedCount, true)
+    );
+    const openRight = Boolean(
+      getMatchingExitGate(updatedBlock, 'right', level, voidSet, blocks, clearedCount, true)
+    );
+    const openUp = Boolean(
+      getMatchingExitGate(updatedBlock, 'top', level, voidSet, blocks, clearedCount, true)
+    );
+    const openDown = Boolean(
+      getMatchingExitGate(updatedBlock, 'bottom', level, voidSet, blocks, clearedCount, true)
+    );
+
     const clampSub = (v: number, canNeg: boolean, canPos: boolean) => {
-      const lo = canNeg ? -0.45 : -0.14;
-      const hi = canPos ? 0.45 : 0.14;
+      const lo = canNeg ? -0.45 : -0.06;
+      const hi = canPos ? 0.45 : 0.06;
       return Math.max(lo, Math.min(hi, v)) * cellSize;
     };
 
-    const subX = clampSub(remX, canLeft, canRight);
-    const subY = clampSub(remY, canUp, canDown);
-    drag.lastSubX = subX;
-    drag.lastSubY = subY;
+    const subX = clampSub(remX, canLeft || openLeft, canRight || openRight);
+    const subY = clampSub(remY, canUp || openUp, canDown || openDown);
     setDragVisual({ blockId: drag.blockId, subX, subY });
   };
 
@@ -616,7 +673,6 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     void hapticLight();
   };
 
-  // Difficulty pill styling under the clock
   const difficultyPillClass =
     level.difficultyLabel === 'Super Hard'
       ? 'bg-gradient-to-r from-red-600 to-rose-700 border-red-300 text-white shadow-[0_0_12px_rgba(239,68,68,0.6)]'
@@ -632,12 +688,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
     ? `TIMER FROZEN FOR ${freezeLeft}s — KEEP SLIDING!`
     : level.caption;
 
-  // Render colored edge gates around the grid
   const renderGate = (gate: GateDef) => {
     const pal = BRICK_PALETTE[gate.color];
     const lockedBy = Math.max(0, (gate.unlockAfter ?? 0) - clearedCount);
     const isLocked = lockedBy > 0;
-    const thickness = 18;
+    const thickness = Math.max(13, Math.round(cellSize * 0.3));
 
     let style: React.CSSProperties = {};
     let ArrowIcon = ArrowUp;
@@ -694,7 +749,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           </div>
         ) : (
           <ArrowIcon
-            className="h-3.5 w-3.5"
+            className="h-3 w-3 sm:h-3.5 sm:w-3.5"
             style={{ color: pal.gateArrow }}
             strokeWidth={3}
           />
@@ -705,7 +760,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
 
   return (
     <div
-      className={`relative flex min-h-[100dvh] w-full flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-indigo-950 via-[#211a63] to-indigo-950 px-3 pb-3 pt-2.5 text-white ${
+      className={`relative flex h-full min-h-0 w-full flex-1 flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-indigo-950 via-[#211a63] to-indigo-950 px-2.5 pb-2.5 pt-2 text-white sm:px-3.5 sm:pb-3.5 sm:pt-3 ${
         shaking ? 'animate-board-shake' : ''
       }`}
     >
@@ -715,11 +770,10 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       )}
 
       {/* TOP HUD */}
-      <header className="z-20 flex w-full max-w-md items-start justify-between gap-2">
-        {/* Left: Coins + Undo */}
-        <div className="flex items-center gap-1.5">
-          <div className="flex min-h-[42px] items-center gap-1.5 rounded-xl border-2 border-indigo-700/80 bg-indigo-900/90 px-2.5 shadow-md">
-            <Coins className="h-4 w-4 text-amber-400" />
+      <header className="z-20 flex w-full shrink-0 items-start justify-between gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <div className="flex min-h-[40px] items-center gap-1 rounded-xl border-2 border-indigo-700/80 bg-indigo-900/90 px-2 shadow-md sm:min-h-[42px] sm:px-2.5">
+            <Coins className="h-3.5 w-3.5 text-amber-400 sm:h-4 sm:w-4" />
             <span className="font-mono text-xs font-extrabold tabular-nums text-white">
               {coins}
             </span>
@@ -729,7 +783,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             onClick={handleUndo}
             disabled={history.length === 0}
             aria-label="Undo last move"
-            className={`flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border-2 shadow-md transition active:translate-y-0.5 ${
+            className={`flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border-2 shadow-md transition active:translate-y-0.5 sm:min-h-[42px] sm:min-w-[42px] ${
               history.length > 0
                 ? 'border-sky-300 bg-sky-500 text-white shadow-[0_3px_0_#0369a1]'
                 : 'border-indigo-800 bg-indigo-950/60 text-indigo-500'
@@ -742,7 +796,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         {/* Center: Timer + Difficulty Pill */}
         <div className="flex flex-col items-center">
           <div
-            className={`flex min-w-[92px] items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-1 font-mono text-lg font-extrabold tabular-nums shadow-md ${
+            className={`flex min-w-[82px] items-center justify-center gap-1 rounded-xl border-2 px-2.5 py-0.5 font-mono text-base font-extrabold tabular-nums shadow-md sm:min-w-[92px] sm:px-3 sm:py-1 sm:text-lg ${
               freezeLeft > 0
                 ? 'border-cyan-300 bg-cyan-900/90 text-cyan-200'
                 : timeLeft <= 15
@@ -750,23 +804,23 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
                 : 'border-indigo-500 bg-indigo-900/95 text-white'
             }`}
           >
-            {freezeLeft > 0 && <Snowflake className="h-4 w-4 text-cyan-300" />}
+            {freezeLeft > 0 && <Snowflake className="h-3.5 w-3.5 text-cyan-300" />}
             <span>{formatClock(timeLeft)}</span>
           </div>
           <span
-            className={`-mt-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide shadow ${difficultyPillClass}`}
+            className={`-mt-1 rounded-full border px-2 py-0.5 text-[9px] font-extrabold tracking-wide shadow sm:px-2.5 sm:text-[10px] ${difficultyPillClass}`}
           >
             {level.difficultyLabel}
           </span>
         </div>
 
         {/* Right: Level Badge + 3D Toggle + Pause */}
-        <div className="flex items-center gap-1.5">
-          <div className="flex min-h-[42px] flex-col items-center justify-center rounded-xl border-2 border-purple-400/70 bg-purple-800/90 px-2.5 shadow-md">
-            <span className="font-display text-xs font-bold leading-none text-white">
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <div className="flex min-h-[40px] flex-col items-center justify-center rounded-xl border-2 border-purple-400/70 bg-purple-800/90 px-2 shadow-md sm:min-h-[42px] sm:px-2.5">
+            <span className="font-display text-[11px] font-bold leading-none text-white sm:text-xs">
               Lv {level.id}
             </span>
-            <span className="font-mono text-[10px] font-bold text-purple-200 tabular-nums">
+            <span className="font-mono text-[9px] font-bold tabular-nums text-purple-200 sm:text-[10px]">
               {moves}m
             </span>
           </div>
@@ -775,7 +829,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             onClick={onToggle3D}
             aria-label="Toggle 3D tilt"
             aria-pressed={tilt3D}
-            className={`flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border-2 shadow-md transition active:translate-y-0.5 ${
+            className={`flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border-2 shadow-md transition active:translate-y-0.5 sm:min-h-[42px] sm:min-w-[42px] ${
               tilt3D
                 ? 'border-purple-200 bg-purple-500 text-white shadow-[0_3px_0_#581c87]'
                 : 'border-indigo-700 bg-indigo-900/90 text-indigo-200'
@@ -787,7 +841,7 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           <button
             onClick={() => setPaused(true)}
             aria-label="Pause game"
-            className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border-2 border-indigo-600 bg-indigo-800/90 text-white shadow-[0_3px_0_#1e1b4b] active:translate-y-0.5"
+            className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border-2 border-indigo-600 bg-indigo-800/90 text-white shadow-[0_3px_0_#1e1b4b] active:translate-y-0.5 sm:min-h-[42px] sm:min-w-[42px]"
           >
             <Pause className="h-4 w-4" />
           </button>
@@ -795,9 +849,9 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       </header>
 
       {/* BOLD CAPTION BANNER */}
-      <div className="z-20 my-1.5 w-full max-w-md px-1">
+      <div className="z-20 my-1 w-full shrink-0 px-0.5">
         <div
-          className={`rounded-2xl border-2 px-3 py-1.5 text-center text-xs font-extrabold tracking-wide shadow-md transition-colors ${
+          className={`rounded-xl border-2 px-2.5 py-1 text-center text-[11px] font-extrabold tracking-wide shadow-md transition-colors sm:rounded-2xl sm:px-3 sm:py-1.5 sm:text-xs ${
             armedBooster
               ? 'border-amber-300 bg-amber-500 text-indigo-950'
               : freezeLeft > 0
@@ -809,28 +863,28 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
         </div>
       </div>
 
-      {/* BEVELED PURPLE BOARD FRAME */}
+      {/* BEVELED PURPLE BOARD FRAME (auto-fitted to available space) */}
       <main
         ref={boardOuterRef}
-        className="relative z-10 flex flex-1 items-center justify-center"
+        className="relative z-10 flex min-h-0 w-full flex-1 items-center justify-center"
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
       >
         <div
           style={{
+            padding: framePad,
             transform: tilt3D
               ? 'perspective(900px) rotateX(18deg) scale(0.94)'
               : 'perspective(900px) rotateX(0deg) scale(1)',
             transition: 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
-          className="relative rounded-[28px] border-4 border-purple-400/80 bg-gradient-to-b from-purple-700 via-purple-800 to-purple-950 p-6 shadow-[0_14px_0_#3b0764,0_24px_45px_rgba(10,5,35,0.65)]"
+          className="relative rounded-[24px] border-4 border-purple-400/80 bg-gradient-to-b from-purple-700 via-purple-800 to-purple-950 shadow-[0_12px_0_#3b0764,0_22px_40px_rgba(10,5,35,0.65)] sm:rounded-[28px]"
         >
-          {/* Corner decorative rivets on purple frame */}
-          <div className="pointer-events-none absolute left-2.5 top-2.5 h-2.5 w-2.5 rounded-full bg-purple-300/60 shadow-inner" />
-          <div className="pointer-events-none absolute right-2.5 top-2.5 h-2.5 w-2.5 rounded-full bg-purple-300/60 shadow-inner" />
-          <div className="pointer-events-none absolute bottom-2.5 left-2.5 h-2.5 w-2.5 rounded-full bg-purple-300/60 shadow-inner" />
-          <div className="pointer-events-none absolute bottom-2.5 right-2.5 h-2.5 w-2.5 rounded-full bg-purple-300/60 shadow-inner" />
+          <div className="pointer-events-none absolute left-2 top-2 h-2 w-2 rounded-full bg-purple-300/60 shadow-inner sm:left-2.5 sm:top-2.5 sm:h-2.5 sm:w-2.5" />
+          <div className="pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full bg-purple-300/60 shadow-inner sm:right-2.5 sm:top-2.5 sm:h-2.5 sm:w-2.5" />
+          <div className="pointer-events-none absolute bottom-2 left-2 h-2 w-2 rounded-full bg-purple-300/60 shadow-inner sm:bottom-2.5 sm:left-2.5 sm:h-2.5 sm:w-2.5" />
+          <div className="pointer-events-none absolute bottom-2 right-2 h-2 w-2 rounded-full bg-purple-300/60 shadow-inner sm:bottom-2.5 sm:right-2.5 sm:h-2.5 sm:w-2.5" />
 
           {/* Grid Interior */}
           <div
@@ -838,10 +892,8 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
             style={{ width: gridWidthPx, height: gridHeightPx }}
             className="relative rounded-xl bg-indigo-950/90 shadow-[inset_0_4px_12px_rgba(0,0,0,0.65)]"
           >
-            {/* Coloured Gates on Edge */}
             {level.gates.map(renderGate)}
 
-            {/* Grid Cells + Void Cutout Walls */}
             {Array.from({ length: level.rows }).map((_, r) =>
               Array.from({ length: level.cols }).map((__, c) => {
                 const isVoid = voidSet.has(`${c},${r}`);
@@ -869,6 +921,20 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
               })
             )}
 
+            {/* Exiting Blocks (smooth slide out through matching gate) */}
+            {exitingBlocks.map((item) => (
+              <LegoBlock
+                key={item.key}
+                block={item.block}
+                cellSize={cellSize}
+                offsetPxX={0}
+                offsetPxY={0}
+                isDragging={false}
+                exitSide={item.active ? item.side : undefined}
+                onPointerDown={() => {}}
+              />
+            ))}
+
             {/* Active Studded LEGO Blocks */}
             {blocks.map((block) => {
               const isDragging = dragVisual?.blockId === block.id;
@@ -890,12 +956,11 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
       </main>
 
       {/* BOTTOM BOOSTER BAR */}
-      <footer className="z-20 mt-2 grid w-full max-w-md grid-cols-3 gap-2.5">
-        {/* Freeze (300) */}
+      <footer className="z-20 mt-1.5 grid w-full shrink-0 grid-cols-3 gap-2">
         <button
           onClick={() => handleBoosterClick('freeze')}
           disabled={coins < BOOSTER_COST.freeze || freezeLeft > 0}
-          className={`flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 px-2 py-1.5 transition active:translate-y-0.5 ${
+          className={`flex min-h-[50px] flex-col items-center justify-center rounded-2xl border-2 px-2 py-1 transition active:translate-y-0.5 sm:min-h-[54px] ${
             freezeLeft > 0
               ? 'border-cyan-200 bg-cyan-500 text-white shadow-[0_4px_0_#0e7490]'
               : coins < BOOSTER_COST.freeze
@@ -904,19 +969,18 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           }`}
         >
           <div className="flex items-center gap-1 font-display text-xs font-bold">
-            <Snowflake className="h-4 w-4" />
+            <Snowflake className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             <span>{freezeLeft > 0 ? `${freezeLeft}s` : 'Freeze'}</span>
           </div>
-          <span className="font-mono text-[11px] font-extrabold tabular-nums text-amber-200">
+          <span className="font-mono text-[10px] font-extrabold tabular-nums text-amber-200 sm:text-[11px]">
             {BOOSTER_COST.freeze}
           </span>
         </button>
 
-        {/* Rocket (500) */}
         <button
           onClick={() => handleBoosterClick('rocket')}
           disabled={coins < BOOSTER_COST.rocket}
-          className={`flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 px-2 py-1.5 transition active:translate-y-0.5 ${
+          className={`flex min-h-[50px] flex-col items-center justify-center rounded-2xl border-2 px-2 py-1 transition active:translate-y-0.5 sm:min-h-[54px] ${
             armedBooster === 'rocket'
               ? 'border-yellow-200 bg-orange-500 text-white ring-2 ring-yellow-300 shadow-[0_4px_0_#9a3412]'
               : coins < BOOSTER_COST.rocket
@@ -925,19 +989,18 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           }`}
         >
           <div className="flex items-center gap-1 font-display text-xs font-bold">
-            <Rocket className="h-4 w-4" />
+            <Rocket className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             <span>{armedBooster === 'rocket' ? 'Cancel' : 'Rocket'}</span>
           </div>
-          <span className="font-mono text-[11px] font-extrabold tabular-nums text-amber-200">
+          <span className="font-mono text-[10px] font-extrabold tabular-nums text-amber-200 sm:text-[11px]">
             {BOOSTER_COST.rocket}
           </span>
         </button>
 
-        {/* Color UFO (900) */}
         <button
           onClick={() => handleBoosterClick('ufo')}
           disabled={coins < BOOSTER_COST.ufo}
-          className={`flex min-h-[56px] flex-col items-center justify-center rounded-2xl border-2 px-2 py-1.5 transition active:translate-y-0.5 ${
+          className={`flex min-h-[50px] flex-col items-center justify-center rounded-2xl border-2 px-2 py-1 transition active:translate-y-0.5 sm:min-h-[54px] ${
             armedBooster === 'ufo'
               ? 'border-yellow-200 bg-fuchsia-500 text-white ring-2 ring-yellow-300 shadow-[0_4px_0_#86198f]'
               : coins < BOOSTER_COST.ufo
@@ -946,16 +1009,15 @@ export const GameplayScreen: React.FC<GameplayScreenProps> = ({
           }`}
         >
           <div className="flex items-center gap-1 font-display text-xs font-bold">
-            <Sparkles className="h-4 w-4" />
+            <Sparkles className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             <span>{armedBooster === 'ufo' ? 'Cancel' : 'Color UFO'}</span>
           </div>
-          <span className="font-mono text-[11px] font-extrabold tabular-nums text-amber-200">
+          <span className="font-mono text-[10px] font-extrabold tabular-nums text-amber-200 sm:text-[11px]">
             {BOOSTER_COST.ufo}
           </span>
         </button>
       </footer>
 
-      {/* Popups */}
       {paused && (
         <PauseModal
           level={level}

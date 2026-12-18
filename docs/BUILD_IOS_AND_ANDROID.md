@@ -20,6 +20,10 @@ cd android && ./gradlew assembleDebug
 The output APK is located at `android/app/build/outputs/apk/debug/app-debug.apk`.
 Or push to `main` to trigger `.github/workflows/android-apk.yml` and download the APK artifact from GitHub Actions.
 
+## Device Compatibility Notes
+- **Android 9+ (API 28+)**: `scripts/sync-native-icons.mjs` locks `minSdkVersion = 26` and portrait orientation, and the responsive viewport (`--app-height` + `ResizeObserver`) fits all phone and tablet screen ratios.
+- **iOS 11+**: The web/PWA bundle compiles to `es2018` / `safari11` with `-webkit-fill-available` + JS `--app-height` fallbacks for iOS 11+ Safari (`Add to Home Screen`). Note that native Capacitor 9 iOS `.ipa` builds require iOS 15+ in Xcode; if you must compile a native `.ipa` specifically for physical iOS 11–14 hardware, use Capacitor 4 (`@capacitor/ios@^4`) on macOS Xcode.
+
 ## Building iOS App (Mac + Xcode Required)
 iOS builds require macOS with Xcode 15+ and CocoaPods installed:
 ```bash

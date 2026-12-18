@@ -170,11 +170,23 @@ export function getMatchingExitGate(
   level: Pick<LevelDef, 'cols' | 'rows' | 'gates'>,
   voidSet: Set<string>,
   blocks: readonly BlockState[],
-  clearedCount: number
+  clearedCount: number,
+  requireTouchingEdge = false
 ): GateDef | null {
   if (block.iceRemaining > 0) return null;
 
   const cells = getBlockCells(block);
+  if (requireTouchingEdge) {
+    let touchesEdge = false;
+    for (const [cx, cy] of cells) {
+      if (side === 'top' && cy === 0) touchesEdge = true;
+      if (side === 'bottom' && cy === level.rows - 1) touchesEdge = true;
+      if (side === 'left' && cx === 0) touchesEdge = true;
+      if (side === 'right' && cx === level.cols - 1) touchesEdge = true;
+    }
+    if (!touchesEdge) return null;
+  }
+
   const occupied = new Set<string>();
   for (const other of blocks) {
     if (other.id === block.id) continue;

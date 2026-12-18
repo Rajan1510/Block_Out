@@ -18,6 +18,23 @@ export default function App() {
 
   const particleRef = useRef<ParticleCanvasHandle | null>(null);
 
+  // Sync exact --app-height for iOS 11+ Safari/WebKit and Android 9+ WebViews
+  useEffect(() => {
+    const syncViewportHeight = () => {
+      document.documentElement.style.setProperty(
+        '--app-height',
+        `${window.innerHeight}px`
+      );
+    };
+    syncViewportHeight();
+    window.addEventListener('resize', syncViewportHeight);
+    window.addEventListener('orientationchange', syncViewportHeight);
+    return () => {
+      window.removeEventListener('resize', syncViewportHeight);
+      window.removeEventListener('orientationchange', syncViewportHeight);
+    };
+  }, []);
+
   // Sync audio toggles and save state
   useEffect(() => {
     soundEngine.setMusicEnabled(save.musicEnabled);
@@ -115,9 +132,9 @@ export default function App() {
   }, [activeLevelId]);
 
   return (
-    <div className="relative flex min-h-[100dvh] w-full justify-center bg-slate-950">
-      {/* Portrait-locked responsive mobile frame */}
-      <div className="relative flex min-h-[100dvh] w-full max-w-[460px] flex-col overflow-hidden shadow-[0_0_60px_rgba(15,23,42,0.85)]">
+    <div className="app-viewport relative flex w-full justify-center overflow-hidden bg-slate-950">
+      {/* Responsive portrait container scaling cleanly across phones & tablets */}
+      <div className="app-viewport safe-area-inset relative flex w-full max-w-[500px] flex-col overflow-hidden shadow-[0_0_60px_rgba(15,23,42,0.85)]">
         {screen === 'home' && (
           <HomeScreen
             save={save}
