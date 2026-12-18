@@ -22,8 +22,8 @@ if (fs.existsSync(androidRes)) {
     let manifest = fs.readFileSync(manifestPath, 'utf-8');
     if (!manifest.includes('android:screenOrientation')) {
       manifest = manifest.replace(
-        '<activity',
-        '<activity\n            android:screenOrientation="portrait"'
+        /<activity(\s)/,
+        '<activity$1android:screenOrientation="portrait" '
       );
       fs.writeFileSync(manifestPath, manifest);
       console.log('Locked Android activity orientation to portrait.');

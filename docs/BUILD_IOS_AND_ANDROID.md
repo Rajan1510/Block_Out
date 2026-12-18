@@ -8,10 +8,10 @@ npm run dev             # Starts Vite dev server on port 3000
 ```
 
 ## Building Android APK Locally
-Requires Node 20+, Java 17, and Android Studio / Android SDK:
+Requires Node 24+, Java 21, and Android Studio / Android SDK:
 ```bash
 npm run build
-npm install @capacitor/android
+npm install @capacitor/android@^9.2.0
 npx cap add android
 npx cap sync android
 npm run cap:sync-icons
